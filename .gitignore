@@ -6,3 +6,6 @@ node_modules/
 sessions/*
 !sessions/.gitkeep
 !sessions/*example*/
+
+# multi model settings, price cache and cost log stay on the server
+data/

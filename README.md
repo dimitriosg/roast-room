@@ -82,6 +82,25 @@ Run `npm start`, open http://localhost:4730, and click **Past sessions**. Three 
 
 If you'd rather type a decision straight into the room, copy `.env.example` to `.env`, add an `ANTHROPIC_API_KEY`, set `COUNCIL_RUNNER=api`, and restart `npm start`. That mode bills your Anthropic API account (about 25 calls per full council).
 
+## Optional: a multi model council, with cost caps
+
+In API mode each seat, and the Chair, can run on a different model through [OpenRouter](https://openrouter.ai). It is off by default. With it off the room works exactly as above.
+
+1. Add two lines to `.env` and restart: `OPENROUTER_API_KEY=` (your OpenRouter key) and `ADMIN_TOKEN=` (any long random string). The key stays on the server. It is never sent to the browser or written to a log or session file.
+2. In the room, open **Models**. Pick a default model, a fallback model, and a model for any seat you want to change. Prices per 1M tokens come from OpenRouter's model list and are cached for 24 hours. Set the two caps. Saving needs the admin token.
+3. Turn on **Multi model council**, or tick it for one run.
+
+What happens on a run:
+
+- **Estimate first.** Before any call you see the estimated cost in total and per seat, and what is left of the month. Nothing runs until you confirm. An estimate over either cap blocks the run and names the cap.
+- **Hard caps.** Defaults are $1.00 per run and $15.00 per month. Before every call the room checks that what is spent, plus the most this call could cost, fits under both caps. If not, it stops, saves every finished card, and writes `verdict.md` marked `INCOMPLETE: cost cap reached at Round N`.
+- **Failures.** A call that errors or times out is retried once, then rerun on the fallback model. Each fallback is written to that round's Chair notes and counts toward the caps.
+- **Real cost.** After each call the room records the cost OpenRouter reports. The verdict shows estimate against actual, and the top bar shows the month to date.
+
+A full council sends each seat its whole brain three times, about 450k tokens in all. On a mid-priced model that is close to the $1.00 default, so expect to raise the cap, pick cheaper models, or use quick mode.
+
+Settings, the price cache, and the cost log (`run_costs.jsonl`) live in `data/`, which is kept out of git. `npm run test:multimodel` runs the whole flow against a local fake provider and spends nothing.
+
 ## What's inside
 
 | Path | What |
@@ -90,6 +109,7 @@ If you'd rather type a decision straight into the room, copy `.env.example` to `
 | `.claude/agents/` | The seven seat agents |
 | `app/` | The room: a zero-dependency Node server, the web page, and the PDF builder |
 | `sessions/` | Your councils (kept out of git) and the three examples |
+| `data/` | Multi model settings and the cost log (kept out of git, made on first use) |
 
 ## About the advisors
 

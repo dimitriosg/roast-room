@@ -27,6 +27,8 @@
     </ol>
     <div class="top-actions">
       <span class="usage" id="usage" title="Tokens used by this app since it started"></span>
+      <span class="usage" id="monthCost"></span>
+      <button class="ghost" id="modelsBtn" type="button" hidden>Models</button>
       <button class="ghost" id="guideBtn" type="button">How it works</button>
       <button class="ghost" id="historyBtn" type="button">Past sessions</button>
       <button class="ghost" id="newBtn" type="button" hidden>New question</button>
@@ -64,6 +66,7 @@
             <h2 data-type>What decision do you need help with?</h2>
             <textarea id="prompt" rows="3" placeholder="Give them the decision, your options, a few numbers (revenue, cash, team), and which way you're leaning." required minlength="10"></textarea>
             <div class="samples" id="samples"></div>
+            <label class="mm-run" id="mmRun" hidden><input type="checkbox" id="mmRunBox"><span><b>Multi model council</b> <small id="mmRunNote"></small></span></label>
             <div class="composer-row">
               <div class="mode" role="radiogroup" aria-label="Council size">
                 <label><input type="radio" name="mode" value="full" checked><span>Full council <small>7 seats, 3 rounds</small></span></label>
@@ -128,6 +131,20 @@
   <dialog id="guideDialog" class="card-dialog">
     <div id="guideBody"></div>
     <form method="dialog"><button class="ghost">Close</button></form>
+  </dialog>
+
+  <dialog id="modelsDialog" class="card-dialog mm-dialog">
+    <form id="mmForm" method="dialog">
+      <h3>Models and cost</h3>
+      <p class="muted">Pick a model for each seat. Prices are per 1M tokens, from OpenRouter.</p>
+      <div id="mmBody"></div>
+      <datalist id="mmModelList"></datalist>
+      <div class="est-actions"><button class="pill" type="submit" id="mmSave" value="save">Save</button><button class="ghost" type="submit" value="close" formnovalidate>Close</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="estimateDialog" class="card-dialog mm-dialog">
+    <div id="estimateBody"></div>
   </dialog>
 
   <dialog id="historyDialog" class="card-dialog">

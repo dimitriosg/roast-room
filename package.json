@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "start": "node app/server.mjs",
-    "smoke": "node app/scripts/smoke.mjs"
+    "smoke": "node app/scripts/smoke.mjs",
+    "test:multimodel": "node app/scripts/test-multimodel.mjs"
   },
   "engines": { "node": ">=20" }
 }
