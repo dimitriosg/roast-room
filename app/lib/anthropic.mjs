@@ -1,6 +1,6 @@
 import { env } from "./env.mjs";
 
-const URL = "https://api.anthropic.com/v1/messages";
+const URL = `${(process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com").replace(/\/+$/, "")}/v1/messages`;
 const RETRY = new Set([429, 500, 502, 503, 529]);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -23,7 +23,7 @@ function addUsage(u = {}) {
 }
 
 /** Stream a message; calls onText(delta) as text arrives. Returns the full text. */
-export async function stream({ model, system, messages, maxTokens = 2000, onText = () => {} }) {
+export async function stream({ model, system, messages, maxTokens = 2000, onText = () => {}, onUsage = () => {} }) {
   for (let attempt = 0; attempt < 6; attempt++) {
     const res = await fetch(URL, {
       method: "POST",
@@ -58,13 +58,14 @@ export async function stream({ model, system, messages, maxTokens = 2000, onText
       }
     }
     addUsage(finalUsage);
+    onUsage(finalUsage);
     return text;
   }
   throw new Error("Anthropic API kept refusing after retries");
 }
 
 /** One call with structured JSON output matching `schema`. */
-export async function json({ model, system, prompt, schema, maxTokens = 4000 }) {
+export async function json({ model, system, prompt, schema, maxTokens = 4000, onUsage = () => {} }) {
   for (let attempt = 0; attempt < 6; attempt++) {
     const res = await fetch(URL, {
       method: "POST",
@@ -79,6 +80,7 @@ export async function json({ model, system, prompt, schema, maxTokens = 4000 }) 
     if (!res.ok) throw new Error(`Anthropic ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const j = await res.json();
     addUsage(j.usage);
+    onUsage(j.usage || {});
     if (j.stop_reason === "max_tokens") throw new Error("Chair output hit max_tokens");
     return JSON.parse(j.content.map((b) => b.text || "").join(""));
   }

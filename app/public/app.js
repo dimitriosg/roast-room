@@ -1,4 +1,5 @@
 import { downloadVerdictPdf } from "./pdf.js";
+import * as mm from "./multimodel.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -69,10 +70,11 @@ async function boot() {
   state.seats = r.seats;
   state.byKey = Object.fromEntries(r.seats.map((s) => [s.key, s]));
   state.runner = r.runner;
-  if (r.runner === "api" && !r.hasKey) toast("No ANTHROPIC_API_KEY found in .env. Add it and restart the server.");
+  if (r.runner === "api" && !r.hasKey && !r.multimodel?.enabled) toast("No ANTHROPIC_API_KEY found in .env. Add it and restart the server.");
   renderSeats();
   renderSamples();
   bindUI();
+  mm.init({ seats: r.seats, info: r, toast });
   new ResizeObserver(() => { layoutStage(); drawLinks(); }).observe($("#stage"));
   startBlinking();
   reset();
@@ -183,9 +185,21 @@ function bindUI() {
     e.preventDefault();
     const prompt = $("#prompt").value.trim();
     if (prompt.length < 10) return toast("Give the council a real decision, at least a sentence.");
-    const mode = $('input[name="mode"]:checked').value;
+    let mode = $('input[name="mode"]:checked').value;
     $("#convene").disabled = true;
-    const r = await fetch("/api/council", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt, mode }) });
+    const body = { prompt, mode };
+    if (mm.isOn()) {
+      // multi model: show the cost estimate first. Nothing runs until the user confirms it.
+      let ok = await mm.confirmEstimate(prompt, mode).catch(() => null);
+      if (ok?.quick) {
+        mode = body.mode = "quick";
+        $('input[name="mode"][value="quick"]').checked = true;
+        ok = await mm.confirmEstimate(prompt, mode).catch(() => null);
+      }
+      if (!ok?.estimate_id) { $("#convene").disabled = false; return; }
+      Object.assign(body, { multimodel: true, estimate_id: ok.estimate_id });
+    }
+    const r = await fetch("/api/council", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json();
     $("#convene").disabled = false;
     if (!r.ok) return toast(j.error || "Could not start the council.");
@@ -294,7 +308,7 @@ function attach(id) {
   state.es = es;
   es.onmessage = (m) => {
     const ev = JSON.parse(m.data);
-    if (ev.type === "end") { es.close(); refreshUsage(); return; }
+    if (ev.type === "end") { es.close(); refreshUsage(); mm.refreshCosts(); return; }
     if (ev.type === "delta") return; // seats speak from their finished cards
     if (ev.type === "usage") return refreshUsage();
     if (ev.type === "seat_error") return toast(`${state.byKey[ev.seat].short} hit an error: ${ev.error}`);
@@ -337,6 +351,8 @@ async function handle(ev) {
     case "cruxes": await onCruxes(ev); break;
     case "draft": await onDraft(ev.draft); break;
     case "verdict": state.wait = null; onVerdict(ev); break;
+    case "note": feedNote(ev.text); break;
+    case "cap_stop": state.wait = null; onCapStop(ev); break;
     case "error": state.wait = null; toast(`The council stopped: ${ev.error}`); chairSays(`The council stopped: ${ev.error}`); break;
   }
 }
@@ -492,7 +508,7 @@ function startBlinking() {
 
 async function onSeatDone(ev) {
   const { round, seat, text, parsed, quotes } = ev;
-  state.cards[round][seat] = { text, parsed, quotes };
+  state.cards[round][seat] = { text, parsed, quotes, model: ev.model, fallback: ev.fallback };
   const s = state.byKey[seat];
   const top = topOption(parsed.optionScores);
   const line = lineFor(round, parsed);
@@ -514,7 +530,7 @@ async function onSeatDone(ev) {
     tag = `Votes ${v}`;
 
   }
-  feedCard(round, seat, parsed);
+  feedCard(round, seat, parsed, ev.model);
   await speak(seat, line || "I'll put it in my card.", { tag, target, sub });
 
   const pl = $(`#plate-${seat}`);
@@ -604,7 +620,13 @@ function feedPhase(label) {
   d.textContent = label.replace(/^The Chair is /, "Chair: ");
   feedAppend(d);
 }
-function feedCard(round, seat, parsed) {
+function feedNote(text) {
+  const f = document.createElement("div");
+  f.className = "feed-note";
+  f.innerHTML = `<b>Chair note:</b> ${esc(text)}`;
+  feedAppend(f);
+}
+function feedCard(round, seat, parsed, model) {
   const s = state.byKey[seat];
   const d = document.createElement("div");
   d.className = "feed-card";
@@ -613,7 +635,7 @@ function feedCard(round, seat, parsed) {
   const top = topOption(parsed.optionScores);
   const tgt = parsed.disagreeWith ? state.byKey[parsed.disagreeWith]?.short : "";
   const what = round === 1 ? `${stanceWord(parsed.stance)}${top ? `, backs ${top.id}` : ""}` : round === 2 ? (tgt ? `vs ${tgt}` : "Debate") : `Votes ${parsed.vote || "endorse"}`;
-  d.innerHTML = `<img class="av" src="${portrait(seat)}" alt=""><div><div class="h">${esc(s.short)}<span class="r">${esc(what)}</span></div><p>${esc(lineFor(round, parsed, 105))}</p></div>`;
+  d.innerHTML = `<img class="av" src="${portrait(seat)}" alt=""><div><div class="h">${esc(s.short)}<span class="r">${esc(what)}</span></div><p>${esc(lineFor(round, parsed, 105))}</p>${model ? `<span class="model">${esc(model)}</span>` : ""}</div>`;
   feedAppend(d);
 }
 
@@ -625,6 +647,7 @@ function openCard(seat, round) {
   $("#cardBody").innerHTML = `
     <div class="card-head"><img src="${portrait(seat)}" alt=""><div><div class="label">${esc(s.pillar)}</div><h3>${esc(s.name)}</h3><p class="muted" style="margin:0">Owns the question: ${esc(s.question)}</p></div></div>
     ${rounds.length > 1 ? `<p style="margin:0 0 6px">${rounds.slice().reverse().map((x) => `<button class="ghost" data-r="${x}" style="margin-right:6px">${ROUND_NAME[x]}</button>`).join("")}</p>` : ""}
+    ${c?.model ? `<span class="model-tag ${c.fallback ? "fb" : ""}" title="The model that wrote this card">Written by ${esc(c.model)}${c.fallback ? ` · fallback from ${esc(c.fallback.asked)}` : ""}</span>` : ""}
     ${c ? `<pre>${esc(c.text)}</pre>${c.quotes.length ? `<ul class="qcheck">${c.quotes.map((q) => `<li class="${q.verified ? "" : "bad"}">"${esc(shorten(q.quote, 110))}" (${q.source}) ${q.verified ? "verified in the brain" : "not found in the brain"}</li>`).join("")}</ul>` : ""}` : `<p class="muted">This seat has not spoken yet.</p>`}
     <p class="muted" style="font-size:12px">A simulated advisor built from ${esc(s.name)}'s public work. Not the person.</p>`;
   $$("#cardBody [data-r]").forEach((b) => b.addEventListener("click", () => openCard(seat, Number(b.dataset.r))));
@@ -664,6 +687,7 @@ function onVerdict(ev) {
       <div class="v-sec"><h3>Scores</h3><div class="v-opts">${state.options.map((o) => `
         <div class="opt ${o.id === v.recommended ? "lead" : ""}"><span class="id">${o.id}</span><span class="label">${esc(o.label)}</span><span class="val">${v.scores[o.id]?.score ?? "-"}</span><span class="bar"><i style="width:${(v.scores[o.id]?.score || 0) * 10}%"></i></span></div>`).join("")}</div>
         <p class="v-meta">Confidence ${v.confidence ?? "-"}/10${v.votes ? ` · ${v.votes.endorse || 0} endorse, ${v.votes.amend || 0} amend, ${v.votes.dissent || 0} dissent` : ""}</p>
+        ${mm.costHtml(ev.cost)}
       </div>
       <div class="v-sec"><h3>Why</h3><ul class="v-why">${v.why.slice(0, 3).map((w) => { const k = seatKey(w.seat); return `<li>${k ? `<img class="av" src="${portrait(k)}" alt="">` : ""}<span>${short(w.point, 150)}</span></li>`; }).join("")}</ul></div>
       <div class="v-sec"><h3>Watch out</h3><div class="minority"><div class="who">${mk ? `<img class="av" src="${portrait(mk)}" alt="">` : ""}${esc(seatName(v.minority.seat))}</div><q>${short(v.minority.quote, 170)}</q></div></div>
@@ -697,6 +721,32 @@ function onVerdict(ev) {
   f.innerHTML = `<b>Verdict: ${esc(v.label)}.</b> ${esc(firstSentences(clean(v.call), 160))}`;
   feedAppend(f);
   setTimeout(() => { if (state.verdict === ev) $("#verdictSheet").hidden = false; }, 1600);
+}
+
+// A cost cap stopped the run. No verdict: say so, and show what was finished.
+function onCapStop(ev) {
+  setSpeaker(null);
+  $("#caption").hidden = true;
+  $("#cruxes").hidden = true;
+  $("#stage").classList.remove("live");
+  $$(".seat").forEach((el) => el.classList.remove("thinking"));
+  if (ev.scores) updateOptions(ev.scores);
+  const n = Object.values(ev.finished).flat().length;
+  const per = [1, 2, 3].filter((r) => ev.finished[r]?.length).map((r) => `${ROUND_NAME[r]}: ${ev.finished[r].map((k) => state.byKey[k].short).join(", ")}`);
+  const which = ev.cap === "run" ? "max cost per run" : "max cost per month";
+  const plate = $("#plate");
+  plate.hidden = false;
+  plate.innerHTML = `<div class="label">No verdict</div><span class="stopped">${esc(ev.line)}</span>
+    <p>The council stopped because the next call could have passed the ${which}. ${n} finished card${n === 1 ? " is" : "s are"} saved.</p>
+    ${per.length ? `<p class="done-list">${per.map(esc).join("<br>")}</p>` : ""}
+    ${mm.costHtml(ev.cost)}
+    <p class="done-list">Raise the cap, pick cheaper models, or use quick mode. Then ask again. Click a seat to read its card.</p>`;
+  $("#playbar").hidden = true;
+  const f = document.createElement("div");
+  f.className = "feed-note";
+  f.innerHTML = `<b>${esc(ev.line)}.</b> The ${which} was reached. ${n} finished card${n === 1 ? "" : "s"} saved.`;
+  feedAppend(f);
+  mm.refreshCosts();
 }
 
 // ------------------------------------------------------------- history + replay

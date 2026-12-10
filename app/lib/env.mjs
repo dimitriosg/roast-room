@@ -9,7 +9,9 @@ const KIT = fs.existsSync(path.join(APP_ROOT, "..", ".claude", "skills", "roast-
 export const REPO_ROOT = KIT ? path.resolve(APP_ROOT, "..") : path.resolve(APP_ROOT, "..", "..");
 export const BRAINS_DIR = path.join(REPO_ROOT, ".claude", "skills", "roast-room", "brains");
 export const AGENTS_DIR = path.join(REPO_ROOT, ".claude", "agents");
-export const SESSIONS_DIR = KIT ? path.join(REPO_ROOT, "sessions") : path.join(REPO_ROOT, "projects", "founder-council", "sessions");
+export const SESSIONS_DIR = process.env.ROAST_SESSIONS_DIR || (KIT ? path.join(REPO_ROOT, "sessions") : path.join(REPO_ROOT, "projects", "founder-council", "sessions"));
+// Settings, the price cache and the cost log live here. Never served to the browser.
+export const DATA_DIR = process.env.ROAST_DATA_DIR || path.join(REPO_ROOT, "data");
 
 let cache = null;
 export function env(key) {
